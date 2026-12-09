@@ -58,6 +58,23 @@ void RunRoundResultTests() {
         SortRoundResults(results);
         if (results[0].webServicesUserId != "fin" || results[1].webServicesUserId != "dnf" || results[2].webServicesUserId != "afk") { failed++; warn("RoundResult test 5 failed: 0-checkpoint DNF ordering"); }
     }
+    // 6. Which runs count for the round.
+    {
+        RoundTracker@ tracker = RoundTracker();
+        bool passed = !tracker.StartedThisRound(60000);
+        tracker.startTime = 1000;
+        passed = passed && !tracker.StartedThisRound(500) && tracker.StartedThisRound(1000) && !tracker.StartedThisRound(uint(-1));
+        if (!passed) { failed++; warn("RoundResult test 6 failed: runs counted for the round"); }
+    }
+    // 7. Re-reads only move a run forward, but take corrected times.
+    {
+        auto finished = TestRoundResult("p", 20000, "5000,20000", 0);
+        bool passed = MovesBackwards(finished, TestRoundResult("p", -1, "5000,20000", 0))
+            && MovesBackwards(finished, TestRoundResult("p", -1, "5000", 0))
+            && !MovesBackwards(finished, TestRoundResult("p", 20130, "5000,20130", 0))
+            && !MovesBackwards(TestRoundResult("p", -1, "5000", 0), TestRoundResult("p", -1, "5000,9000", 0));
+        if (!passed) { failed++; warn("RoundResult test 7 failed: forward-only reads"); }
+    }
 
     if (failed == 0) print("RoundResult tests: all passed");
     else warn("RoundResult tests: " + failed + " failed");

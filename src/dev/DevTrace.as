@@ -1,22 +1,23 @@
 // Dev-only tracing.
 // Every line is printed to Openplanet.log prefixed with [ECMTRACE] as one JSON object.
 //
-// Never shipped: the release workflow leaves this file out of the package, so
+// Never shipped: the release workflow leaves src/dev/ out of the package, so
 // call anything declared here only from inside an #if DEV block.
 #if DEV
 
-void DevTrace(const string&in ev, Json::Value@ data) {
-    data["ev"] = ev;
+// DevTrace prints one trace event to the log.
+void DevTrace(const string &in eventName, Json::Value@ data) {
+    data["event"] = eventName;
     data["now"] = Time::Now;
-    data["gt"] = MLFeed::GameTime;
+    data["gameTime"] = MLFeed::GameTime;
     print("[ECMTRACE] " + Json::Write(data));
 }
 
 [Setting category="Dev" name="Dry run (never send HTTP requests)"]
 bool S_DevDryRun = true;
 
-// True when the request should be skipped instead of sent to ECM.
-bool DevDryRun(const string&in url, const string&in payload) {
+// DevDryRun reports whether the request should be skipped instead of sent to ECM.
+bool DevDryRun(const string &in url, const string &in payload) {
     if (S_DevDryRun) {
         print("DRY RUN, not sent: " + url);
         print("Payload: " + payload);
@@ -25,121 +26,161 @@ bool DevDryRun(const string&in url, const string&in payload) {
     return false;
 }
 
-void DevTraceState(RaceMonitor@ m, RaceState old, RaceState new) {
-    auto j = DevRaceJson();
-    j["from"] = tostring(old);
-    j["to"] = tostring(new);
-    j["round"] = m.currRound;
-    DevTrace("state", j);
+// DevTraceState traces a race state change.
+void DevTraceState(RaceMonitor@ monitor, RaceState previousState, RaceState newState) {
+    auto traceData = DevRaceJson();
+    traceData["from"] = tostring(previousState);
+    traceData["to"] = tostring(newState);
+    traceData["roundsEnded"] = mapRoundsEnded;
+    DevTrace("state", traceData);
 }
 
-dictionary devDetectLogged;
-
-// Rejected finishes are re-detected every frame, so each is logged only once.
-void DevTraceDetect(RaceMonitor@ m, const MLFeed::PlayerCpInfo_V4@ player) {
-    string key = player.Login + "/" + m.currRound + "/" + player.StartTime;
-    if (devDetectLogged.Exists(key)) return;
-    devDetectLogged[key] = true;
-    bool alreadyFinished = m.HasPlayerFinished(player.LoginMwId.Value);
-    auto j = DevPlayerJson(player);
-    j["round"] = m.currRound;
-    j["activeStartTime"] = m.activeStartTime;
-    j["alreadyFinished"] = alreadyFinished;
-    j["accepted"] = !alreadyFinished && player.StartTime >= m.activeStartTime && m.currRound != 0;
-    j["detectIndex"] = m.finishedPlayers.Length;
-    DevTrace("detect", j);
-}
-
-void DevTraceEndRound(RaceMonitor@ m, RaceState prior) {
-    auto j = Json::Object();
-    j["round"] = m.currRound;
-    j["prior"] = tostring(prior);
-    j["players"] = DevAllPlayersJson();
-    DevTrace("endRoundSnapshot", j);
-    startnew(DevTraceEndRoundDelayed, m.currRound);
-}
-
-void DevTraceRoundEndPayload(RaceMonitor@ m, Json::Value@ payload) {
-    auto j = Json::Object();
-    j["round"] = m.currRound;
-    j["payload"] = payload;
-    DevTrace("roundEndPayload", j);
-}
-
-void DevTraceEndRoundDelayed(int64 round) {
-    sleep(3000);
-    auto j = Json::Object();
-    j["round"] = int(round);
-    j["players"] = DevAllPlayersJson();
-    DevTrace("endRoundSnapshot3s", j);
-}
-
-Json::Value@ DevPlayerJson(const MLFeed::PlayerCpInfo_V4@ p) {
-    auto j = Json::Object();
-    j["login"] = p.Login;
-    j["name"] = p.Name;
-    j["wsid"] = p.WebServicesUserId;
-    j["cpCount"] = p.CpCount;
-    j["lastCp"] = p.LastCpTime;
-    j["isFinished"] = p.IsFinished;
-    j["spawn"] = tostring(p.SpawnStatus);
-    j["startTime"] = p.StartTime;
-    j["raceRank"] = p.RaceRank;
-    j["roundPoints"] = p.RoundPoints;
-    j["points"] = p.Points;
-    j["spec"] = p.RequestsSpectate;
-    auto cps = Json::Array();
-    auto times = p.CpTimes;
-    for (uint i = 0; i < times.Length; i++) cps.Add(times[i]);
-    j["cpTimes"] = cps;
-    // Server-synced score (what the in-game scoreboard reads)
-    auto smp = p.FindCSmPlayer();
-    if (smp !is null) {
-        auto sp = cast<CSmScriptPlayer>(smp.ScriptAPI);
-        if (sp !is null && sp.Score !is null) {
-            auto sc = sp.Score;
-            j["sc_roundPoints"] = sc.RoundPoints;
-            j["sc_points"] = sc.Points;
-            auto prev = Json::Array();
-            for (uint i = 0; i < sc.PrevRaceTimes.Length; i++) prev.Add(sc.PrevRaceTimes[i]);
-            j["sc_prevRaceTimes"] = prev;
-            auto best = Json::Array();
-            for (uint i = 0; i < sc.BestRaceTimes.Length; i++) best.Add(sc.BestRaceTimes[i]);
-            j["sc_bestRaceTimes"] = best;
-        } else {
-            j["sc_missing"] = "no ScriptAPI/Score";
-        }
-    } else {
-        j["sc_missing"] = "no CSmPlayer";
+// DevTraceRoundStart traces every player's run when the round's start time is read.
+void DevTraceRoundStart(RoundTracker@ roundTracker, const MLFeed::HookRaceStatsEventsBase_V4@ raceData) {
+    auto traceData = Json::Object();
+    traceData["roundsEnded"] = mapRoundsEnded;
+    traceData["rulesStartTime"] = roundTracker.startTime;
+    auto players = Json::Array();
+    for (uint i = 0; i < raceData.SortedPlayers_Race.Length; i++) {
+        players.Add(DevRunJson(cast<MLFeed::PlayerCpInfo_V4>(raceData.SortedPlayers_Race[i])));
     }
-    return j;
+    traceData["players"] = players;
+    DevTrace("roundStart", traceData);
 }
 
-Json::Value@ DevAllPlayersJson() {
-    auto rd = MLFeed::GetRaceData_V4();
-    auto arr = Json::Array();
-    for (uint i = 0; i < rd.SortedPlayers_Race.Length; i++) {
-        arr.Add(DevPlayerJson(cast<MLFeed::PlayerCpInfo_V4>(rd.SortedPlayers_Race[i])));
+// DevTraceEndRound traces the round's entries at EndRound, and the players left out of them.
+void DevTraceEndRound(RoundTracker@ roundTracker) {
+    auto traceData = Json::Object();
+    traceData["round"] = roundTracker.number;
+    traceData["rulesStartTime"] = roundTracker.startTime;
+    auto roster = Json::Array();
+    for (uint i = 0; i < roundTracker.entries.Length; i++) {
+        auto entry = roundTracker.entries[i];
+        auto entryData = DevPlayerJson(entry.player);
+        entryData["runStartTime"] = int(entry.runStartTime);
+        entryData["thisRound"] = roundTracker.IsThisRound(entry);
+        entryData["spectatingAtEndRound"] = entry.spectating;
+        roster.Add(entryData);
     }
-    return arr;
+    traceData["roster"] = roster;
+    auto notInRoster = Json::Array();
+    auto raceData = MLFeed::GetRaceData_V4();
+    for (uint i = 0; i < raceData.SortedPlayers_Race.Length; i++) {
+        auto player = cast<MLFeed::PlayerCpInfo_V4>(raceData.SortedPlayers_Race[i]);
+        if (roundTracker.entryLoginIds.Find(player.LoginMwId.Value) < 0) notInRoster.Add(DevRunJson(player));
+    }
+    traceData["notInRoster"] = notInRoster;
+    DevTrace("endRound", traceData);
 }
 
+// DevRunJson describes the parts of a player's state that decide whether their run counts.
+Json::Value@ DevRunJson(const MLFeed::PlayerCpInfo_V4@ player) {
+    auto traceData = Json::Object();
+    traceData["name"] = player.Name;
+    traceData["startTime"] = int(player.StartTime);
+    traceData["spawnStatus"] = tostring(player.SpawnStatus);
+    traceData["cpCount"] = player.CpCount;
+    traceData["requestsSpectate"] = player.RequestsSpectate;
+    return traceData;
+}
+
+// DevTraceRoundDropped traces a round that ended without an EndRound.
+void DevTraceRoundDropped(RoundTracker@ roundTracker, const string &in reason) {
+    auto traceData = Json::Object();
+    traceData["roundsEnded"] = mapRoundsEnded;
+    traceData["rulesStartTime"] = roundTracker.startTime;
+    traceData["reason"] = reason;
+    DevTrace("roundDropped", traceData);
+}
+
+dictionary devIgnoredReadsLogged;
+
+// DevTraceIgnoredRead traces, once per run, a re-read that would have moved the run backwards.
+void DevTraceIgnoredRead(RoundEntry@ entry, RoundResult@ ignored) {
+    string key = entry.player.Login + "/" + entry.runStartTime;
+    if (devIgnoredReadsLogged.Exists(key)) return;
+    devIgnoredReadsLogged[key] = true;
+    auto traceData = DevPlayerJson(entry.player);
+    traceData["keptCpCount"] = entry.result.cpTimes.Length;
+    traceData["keptFinishTime"] = entry.result.finishTime;
+    traceData["ignoredCpCount"] = ignored.cpTimes.Length;
+    traceData["ignoredFinishTime"] = ignored.finishTime;
+    DevTrace("ignoredRead", traceData);
+}
+
+// DevTraceRoundReport traces a round's entries, its ranking and the payload sent for it.
+void DevTraceRoundReport(RoundTracker@ roundTracker, array<RoundResult@>@ rankedResults, Json::Value@ payload) {
+    auto traceData = Json::Object();
+    traceData["round"] = roundTracker.number;
+    traceData["rulesStartTime"] = roundTracker.startTime;
+
+    auto roster = Json::Array();
+    for (uint i = 0; i < roundTracker.entries.Length; i++) {
+        auto entry = roundTracker.entries[i];
+        auto entryData = Json::Object();
+        entryData["name"] = entry.player.Name;
+        entryData["runStartTime"] = int(entry.runStartTime);
+        entryData["thisRound"] = roundTracker.IsThisRound(entry);
+        entryData["spectatingAtEndRound"] = entry.spectating;
+        entryData["cpCount"] = entry.result.cpTimes.Length;
+        entryData["finishTime"] = entry.result.finishTime;
+        roster.Add(entryData);
+    }
+    traceData["roster"] = roster;
+
+    auto ranked = Json::Array();
+    for (uint i = 0; i < rankedResults.Length; i++) {
+        auto rankedEntry = Json::Object();
+        rankedEntry["position"] = int(i + 1);
+        rankedEntry["name"] = rankedResults[i].name;
+        rankedEntry["finishTime"] = rankedResults[i].finishTime;
+        rankedEntry["cpCount"] = rankedResults[i].cpTimes.Length;
+        ranked.Add(rankedEntry);
+    }
+    traceData["ranked"] = ranked;
+    traceData["payload"] = payload;
+    DevTrace("roundReport", traceData);
+}
+
+// DevPlayerJson describes a player's state as MLFeed shows it.
+Json::Value@ DevPlayerJson(const MLFeed::PlayerCpInfo_V4@ player) {
+    auto traceData = Json::Object();
+    traceData["login"] = player.Login;
+    traceData["name"] = player.Name;
+    traceData["webServicesUserId"] = player.WebServicesUserId;
+    traceData["cpCount"] = player.CpCount;
+    traceData["lastCpTime"] = player.LastCpTime;
+    traceData["isFinished"] = player.IsFinished;
+    traceData["spawnStatus"] = tostring(player.SpawnStatus);
+    traceData["startTime"] = int(player.StartTime);
+    traceData["raceRank"] = player.RaceRank;
+    traceData["mlFeedRoundPoints"] = player.RoundPoints;
+    traceData["mlFeedPoints"] = player.Points;
+    traceData["requestsSpectate"] = player.RequestsSpectate;
+    auto cpTimes = Json::Array();
+    auto feedCpTimes = player.CpTimes;
+    for (uint i = 0; i < feedCpTimes.Length; i++) cpTimes.Add(feedCpTimes[i]);
+    traceData["cpTimes"] = cpTimes;
+    return traceData;
+}
+
+// DevRaceJson describes the round as MLFeed and the UI sequence show it.
 Json::Value@ DevRaceJson() {
-    auto rd = MLFeed::GetRaceData_V4();
-    auto j = Json::Object();
-    j["rulesStart"] = rd.Rules_StartTime;
-    j["rulesEnd"] = rd.Rules_EndTime;
-    j["rulesGt"] = rd.Rules_GameTime;
-    j["warmup"] = rd.WarmupActive;
-    j["cpCount"] = rd.CpCount;
-    j["lapCount"] = rd.LapCount;
-    j["lapsNb"] = rd.LapsNb;
-    j["cpsToFinish"] = rd.CPsToFinish;
-    j["map"] = mapUid;
-    auto app = cast<CGameManiaPlanet>(GetApp());
-    if (app.CurrentPlayground !is null && app.CurrentPlayground.GameTerminals.Length > 0) {
-        j["uiSeq"] = tostring(app.CurrentPlayground.GameTerminals[0].UISequence_Current);
+    auto raceData = MLFeed::GetRaceData_V4();
+    auto traceData = Json::Object();
+    traceData["rulesStartTime"] = raceData.Rules_StartTime;
+    traceData["rulesEndTime"] = raceData.Rules_EndTime;
+    traceData["rulesGameTime"] = raceData.Rules_GameTime;
+    traceData["warmup"] = raceData.WarmupActive;
+    traceData["cpCount"] = raceData.CpCount;
+    traceData["lapCount"] = raceData.LapCount;
+    traceData["lapsNumber"] = raceData.LapsNb;
+    traceData["cpsToFinish"] = raceData.CPsToFinish;
+    traceData["map"] = mapUid;
+    auto game = cast<CGameManiaPlanet>(GetApp());
+    if (game.CurrentPlayground !is null && game.CurrentPlayground.GameTerminals.Length > 0) {
+        traceData["uiSequence"] = tostring(game.CurrentPlayground.GameTerminals[0].UISequence_Current);
     }
-    return j;
+    return traceData;
 }
 #endif
