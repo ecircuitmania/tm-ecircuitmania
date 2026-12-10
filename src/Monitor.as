@@ -172,20 +172,6 @@ class RaceMonitor {
         if (player.Login != pluginRunnerLogin) ownFinishVerdict.NoteOtherFinish();
         finishedPlayers.InsertLast(player);
         finishedPlayerLoginIds.InsertLast(player.LoginMwId.Value);
-        startnew(CoroutineFuncUserdata(SendPlayerFinish), player);
-    }
-
-    void SendPlayerFinish(ref@ pref) {
-        MLFeed::PlayerCpInfo_V4@ player = cast<MLFeed::PlayerCpInfo_V4>(pref);
-        PlayerFinishMsgs_Sent++;
-        ECMResponse@ r = AddOnPlayerFinishReq(apiKey, matchId, Json::Write(MakePlayerFinishPayload(player.WebServicesUserId, player.IsFinished ? player.LastCpTime : -1, currRound, mapUid)));
-        if (r.success) {
-            PlayerFinishMsgs_Succeeded++;
-            lastSuccessMsg = r.message;
-        } else {
-            PlayerFinishMsgs_Failed++;
-            lastError = r.message;
-        }
     }
 
     void OnGoingActive(RaceState prior) {
@@ -240,10 +226,6 @@ class RaceMonitor {
     uint RoundEndMsgs_Sent = 0;
     uint RoundEndMsgs_Succeeded = 0;
     uint RoundEndMsgs_Failed = 0;
-
-    uint PlayerFinishMsgs_Sent = 0;
-    uint PlayerFinishMsgs_Succeeded = 0;
-    uint PlayerFinishMsgs_Failed = 0;
 
     uint lastReqStatus = 0;
     string lastSuccessMsg = "";
@@ -374,9 +356,6 @@ class RaceMonitor {
         UI::Text("RoundEnd Messages Sent: " + RoundEndMsgs_Sent);
         UI::Text("RoundEnd Messages Succeeded: " + RoundEndMsgs_Succeeded);
         UI::Text("RoundEnd Messages Failed: " + RoundEndMsgs_Failed);
-        UI::Text("PlayerFinish Messages Sent: " + PlayerFinishMsgs_Sent);
-        UI::Text("PlayerFinish Messages Succeeded: " + PlayerFinishMsgs_Succeeded);
-        UI::Text("PlayerFinish Messages Failed: " + PlayerFinishMsgs_Failed);
         UI::Text("Last Request Status: " + lastReqStatus);
         UI::Text("Last Success Message: " + lastSuccessMsg);
         UI::Text("Last Error: " + lastError);
