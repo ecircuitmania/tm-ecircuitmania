@@ -8,7 +8,7 @@ Json::Value@ MakePlayerFinishPayload(const string &in wsid, int finishTime, int 
     return payload;
 }
 
-Json::Value@ MakeRoundEndPayload(array<RoundResult@>@ rankedResults, int roundNum, const string &in mapUid) {
+Json::Value@ MakeRoundEndPayload(array<RoundResult@>@ rankedResults, int roundNum, const string &in mapUid, int64 timestamp) {
     Json::Value@ payload = Json::Object();
     Json::Value@ playersArray = Json::Array();
     for (uint i = 0; i < rankedResults.Length; i++) {
@@ -21,7 +21,7 @@ Json::Value@ MakeRoundEndPayload(array<RoundResult@>@ rankedResults, int roundNu
     payload["players"] = playersArray;
     payload["roundNum"] = roundNum;
     payload["mapId"] = mapUid;
-    payload["timestamp"] = Time::Stamp;
+    payload["timestamp"] = timestamp;
     return payload;
 }
 
