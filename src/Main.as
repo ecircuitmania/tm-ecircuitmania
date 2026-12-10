@@ -58,7 +58,10 @@ void UpdateEarly() {
         NewMapThisFrame = false;
         mapUid = "";
     }
-    if (NewMapThisFrame) feedHealth.OnNewMap();
+    if (NewMapThisFrame) {
+        ResetMapRounds();
+        feedHealth.OnNewMap();
+    }
 
     if (IsPgLoaded && IsInServer()) feedHealth.Update(g_monitor !is null || m_matchId_apiKey.Length > 0);
 

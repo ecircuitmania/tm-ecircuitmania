@@ -2,7 +2,7 @@
 name     = "ECM Match Data"
 author   = "XertroV"
 category = "ECM"
-version  = "0.4.2"
+version  = "0.4.3"
 
 [script]
 #__DEFINES__

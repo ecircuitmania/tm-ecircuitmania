@@ -9,14 +9,22 @@ enum RaceState {
     Podium
 }
 
+// Kept outside the monitor, so restarting monitoring doesn't renumber the map's rounds.
+int mapRoundsEnded = 0;
+
+// ResetMapRounds restarts the round count when a new map loads.
+void ResetMapRounds() {
+    mapRoundsEnded = 0;
+}
 
 class RaceMonitor {
     uint lastMapMwId = uint(-1);
-    int currRound = 0;
     bool KeepRunning = true;
     RaceState currState = RaceState::NoMap;
     string matchId;
     string apiKey;
+    // The round being raced, from going Active until its EndRound. Null between rounds.
+    RoundTracker@ roundTracker;
 
     RaceMonitor(const string &in matchId, const string &in apiKey) {
         this.matchId = matchId;
@@ -31,41 +39,31 @@ class RaceMonitor {
         KeepRunning = false;
     }
 
-    array<const MLFeed::PlayerCpInfo_V4@> startedPlayers;
-    uint[] startedPlayerLoginIds;
-    array<const MLFeed::PlayerCpInfo_V4@> finishedPlayers;
-    uint[] finishedPlayerLoginIds;
-
-    void ClearFinishedPlayers() {
-        finishedPlayers.RemoveRange(0, finishedPlayers.Length);
-        finishedPlayerLoginIds.RemoveRange(0, finishedPlayerLoginIds.Length);
-        startedPlayers.RemoveRange(0, startedPlayers.Length);
-        startedPlayerLoginIds.RemoveRange(0, startedPlayerLoginIds.Length);
-    }
-
-    void ClearFinishedPlayers_Delayed() {
-        yield();
-        ClearFinishedPlayers();
-    }
-
-    bool HasPlayerFinished(uint loginIdVal) {
-        return finishedPlayerLoginIds.Find(loginIdVal) >= 0;
-    }
-
+    // Update moves the monitor between race states and watches the round while it is active.
     void Update() {
+        if (NewMapThisFrame) OnNewMap();
         auto newState = CalcState();
         if (newState != currState) {
             UpdateState(currState, newState);
         }
-        if (NewMapThisFrame) OnNewMap();
+        auto raceData = MLFeed::GetRaceData_V4();
+        // A round interrupted by a warmup never ends.
+        if (raceData.WarmupActive && roundTracker !is null) {
+#if DEV
+            DevTraceRoundDropped(roundTracker, "warmup started");
+#endif
+            @roundTracker = null;
+        }
         if (currState == RaceState::Active) {
-            UpdateActive();
+            roundTracker.WatchRace(raceData);
         }
     }
 
+    // OnNewMap drops the previous map's unfinished round.
     void OnNewMap() {
-        ClearFinishedPlayers();
-        currRound = 0;
+        @roundTracker = null;
+        // Racing on the new map then starts its first round, even if the state was already Active.
+        currState = RaceState::NoMap;
     }
 
     RaceState CalcState() {
@@ -74,6 +72,7 @@ class RaceMonitor {
         if (rd.Rules_StartTime < 0 || (rd.Rules_EndTime > 0 && rd.Rules_StartTime >= rd.Rules_EndTime)) return RaceState::NoRound_or_Warmup;
         if (rd.WarmupActive) return RaceState::NoRound_or_Warmup;
         auto app = cast<CGameManiaPlanet>(GetApp());
+        if (app.CurrentPlayground.GameTerminals.Length == 0) return RaceState::NoRound_or_Warmup;
         auto seq = int(app.CurrentPlayground.GameTerminals[0].UISequence_Current);
         if (IsEndRoundUISeq(seq)) return RaceState::EndRound_or_Similar;
         if (IsPlayingUISeq(seq)) return RaceState::Active;
@@ -109,104 +108,30 @@ class RaceMonitor {
     }
 
     void OnWarmup(RaceState prior) {
-        if (prior == RaceState::Active) {
-            if (Time::Now - lastWentActive < 2000) {
-                // ignore this round, probably just before warmup
-                currRound = Math::Max(0, currRound - 1);
-            }
-        }
         Dev_Notify("OnWarmup, prior: " + tostring(prior));
     }
 
-    uint lastWentActive;
-    uint activeStartTime = 0;
-    
-    void UpdateActive() {
-        lastWentActive = Time::Now;
-        auto rd = MLFeed::GetRaceData_V4();
-        for (uint i = 0; i < rd.SortedPlayers_Race.Length; i++) {
-            auto player = cast<MLFeed::PlayerCpInfo_V4>(rd.SortedPlayers_Race[i]);
-            if (player.IsSpawned && player.IsFinished && !HasPlayerFinished(player.LoginMwId.Value)) {
-                AddPlayerFinish(player);
-            }
-        }
-    }
-
-    void AddPlayerFinish(const MLFeed::PlayerCpInfo_V4@ player) {
-#if DEV
-        DevTraceDetect(this, player);
-#endif
-        if (HasPlayerFinished(player.LoginMwId.Value)) {
-            Dev_Notify("Player already finished: " + player.Login);
-            return;
-        }
-        // Ignore players who spawned before we went active (warmup players)
-        if (player.StartTime < activeStartTime) {
-            Dev_Notify("Player spawned during warmup, ignoring: " + player.Login);
-            return;
-        }
-        // Don't capture player data during warmup (round 0)
-        if (currRound == 0) {
-            return;
-        }
-        finishedPlayers.InsertLast(player);
-        finishedPlayerLoginIds.InsertLast(player.LoginMwId.Value);
-        startnew(CoroutineFuncUserdata(SendPlayerFinish), player);
-    }
-
-    void SendPlayerFinish(ref@ pref) {
-        MLFeed::PlayerCpInfo_V4@ player = cast<MLFeed::PlayerCpInfo_V4>(pref);
-        PlayerFinishMsgs_Sent++;
-        ECMResponse@ r = AddOnPlayerFinishReq(apiKey, matchId, Json::Write(MakePlayerFinishPayload(player.WebServicesUserId, player.IsFinished ? player.LastCpTime : -1, currRound, mapUid)));
-        if (r.success) {
-            PlayerFinishMsgs_Succeeded++;
-            lastSuccessMsg = r.message;
-        } else {
-            PlayerFinishMsgs_Failed++;
-            lastError = r.message;
-        }
-    }
-
+    // OnGoingActive starts tracking a round, unless racing resumed within one, such as after a brief blip.
     void OnGoingActive(RaceState prior) {
-        if (prior != RaceState::Active) {
-            if (prior == RaceState::NoMap) {
-                currRound = 0;
-            }
-            currRound++;
-            // Record when we went active to filter out warmup spawns
-            activeStartTime = MLFeed::GameTime;
-        }
         Dev_Notify("OnGoingActive, prior: " + tostring(prior));
-        startnew(CoroutineFunc(CacheStartedPlayers_Delayed));
+        if (roundTracker !is null) return;
+        @roundTracker = RoundTracker();
     }
 
-    void CacheStartedPlayers_Delayed() {
-        auto start = Time::Now;
-        while (currState == RaceState::Active && Time::Now < start + 2000) {
-            yield();
-        }
-        if (currState != RaceState::Active) return;
-
-        auto rd = MLFeed::GetRaceData_V4();
-        for (uint i = 0; i < rd.SortedPlayers_Race.Length; i++) {
-            auto player = cast<MLFeed::PlayerCpInfo_V4>(rd.SortedPlayers_Race[i]);
-            if (startedPlayerLoginIds.Find(player.LoginMwId.Value) >= 0) continue;
-            if (player.SpawnStatus == MLFeed::SpawnStatus::NotSpawned) continue;
-            startedPlayers.InsertLast(player);
-            startedPlayerLoginIds.InsertLast(player.LoginMwId.Value);
-        }
-    }
-
+    // OnEndRound numbers the round that just ended and reports it.
     void OnEndRound(RaceState prior) {
-#if DEV
-        DevTraceEndRound(this, prior);
-#endif
-        if (prior == RaceState::Active) {
-            startnew(CoroutineFunc(SendOnRoundEnd));
-        } else {
-        }
-        startnew(CoroutineFunc(ClearFinishedPlayers_Delayed));
         Dev_Notify("OnEndRound, prior: " + tostring(prior));
+        if (roundTracker is null) return;
+        mapRoundsEnded++;
+        // Captured now, so the report can't pick up the next round's or map's values.
+        roundTracker.number = mapRoundsEnded;
+        roundTracker.mapUid = mapUid;
+        roundTracker.timestamp = Time::Stamp;
+#if DEV
+        DevTraceEndRound(roundTracker);
+#endif
+        startnew(CoroutineFuncUserdata(ReportRound), roundTracker);
+        @roundTracker = null;
     }
 
     void OnPodium(RaceState prior) {
@@ -219,57 +144,28 @@ class RaceMonitor {
     uint RoundEndMsgs_Succeeded = 0;
     uint RoundEndMsgs_Failed = 0;
 
-    uint PlayerFinishMsgs_Sent = 0;
-    uint PlayerFinishMsgs_Succeeded = 0;
-    uint PlayerFinishMsgs_Failed = 0;
-
     uint lastReqStatus = 0;
     string lastSuccessMsg = "";
     string lastError = "";
 
-    void SendOnRoundEnd() {
-        RoundEndMsgs_Sent++;
-        auto payload = GetRoundEndPayload();
+    // ReportRound sends an ended round's ranked results to ECM.
+    void ReportRound(ref@ endedRoundReference) {
+        RoundTracker@ endedRound = cast<RoundTracker>(endedRoundReference);
+        endedRound.ReadResults();
+        auto rankedResults = endedRound.RankedResults();
+        auto payload = MakeRoundEndPayload(rankedResults, endedRound.number, endedRound.mapUid, endedRound.timestamp);
 #if DEV
-        DevTraceRoundEndPayload(this, payload);
+        DevTraceRoundReport(endedRound, rankedResults, payload);
 #endif
-        ECMResponse@ r = AddOnEndRoundReq(apiKey, matchId, Json::Write(payload));
-        if (r.success) {
+        RoundEndMsgs_Sent++;
+        ECMResponse@ response = AddOnEndRoundReq(apiKey, matchId, Json::Write(payload));
+        if (response.success) {
             RoundEndMsgs_Succeeded++;
-            lastSuccessMsg = r.message;
+            lastSuccessMsg = response.message;
         } else {
             RoundEndMsgs_Failed++;
-            lastError = r.message;
+            lastError = response.message;
         }
-    }
-
-    // GetRoundEndPayload collects the round's results and ranks them by race time.
-    Json::Value@ GetRoundEndPayload() {
-        auto raceData = MLFeed::GetRaceData_V4();
-        array<RoundResult@> results;
-        for (uint i = 0; i < finishedPlayers.Length; i++) {
-            results.InsertLast(RoundResultFromPlayer(finishedPlayers[i]));
-        }
-        for (uint i = 0; i < raceData.SortedPlayers_Race.Length; i++) {
-            auto player = cast<MLFeed::PlayerCpInfo_V4>(raceData.SortedPlayers_Race[i]);
-            if (player.RequestsSpectate) continue;
-            if (player.CpCount == 0) continue;
-            if (finishedPlayerLoginIds.Find(player.LoginMwId.Value) >= 0) continue;
-            results.InsertLast(RoundResultFromPlayer(player));
-            finishedPlayerLoginIds.InsertLast(player.LoginMwId.Value);
-        }
-        for (uint i = 0; i < startedPlayers.Length; i++) {
-            auto player = startedPlayers[i];
-            if (player.RequestsSpectate) continue;
-            if (player.CpCount == 0) continue;
-            if (finishedPlayerLoginIds.Find(player.LoginMwId.Value) >= 0) continue;
-            results.InsertLast(RoundResultFromPlayer(player));
-            finishedPlayerLoginIds.InsertLast(player.LoginMwId.Value);
-        }
-        // finishedPlayers is in detection order, not finish order: this client sees its own finish
-        // before the server relays faster finishes from other players.
-        SortRoundResults(results);
-        return MakeRoundEndPayload(results, currRound, mapUid);
     }
 
 
@@ -288,13 +184,10 @@ class RaceMonitor {
     }
 
     void DrawRequestsInfo() {
-        UI::Text("Current Round: " + currRound);
+        UI::Text("Rounds Ended On This Map: " + mapRoundsEnded);
         UI::Text("RoundEnd Messages Sent: " + RoundEndMsgs_Sent);
         UI::Text("RoundEnd Messages Succeeded: " + RoundEndMsgs_Succeeded);
         UI::Text("RoundEnd Messages Failed: " + RoundEndMsgs_Failed);
-        UI::Text("PlayerFinish Messages Sent: " + PlayerFinishMsgs_Sent);
-        UI::Text("PlayerFinish Messages Succeeded: " + PlayerFinishMsgs_Succeeded);
-        UI::Text("PlayerFinish Messages Failed: " + PlayerFinishMsgs_Failed);
         UI::Text("Last Request Status: " + lastReqStatus);
         UI::Text("Last Success Message: " + lastSuccessMsg);
         UI::Text("Last Error: " + lastError);

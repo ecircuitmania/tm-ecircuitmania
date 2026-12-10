@@ -1,16 +1,6 @@
-Json::Value@ MakePlayerFinishPayload(const string &in wsid, int finishTime, int roundNum, const string &in mapUid) {
-    Json::Value@ payload = Json::Object();
-    payload["ubisoftUid"] = wsid;
-    payload["finishTime"] = finishTime;
-    payload["roundNum"] = roundNum;
-    payload["mapId"] = mapUid;
-    payload["timestamp"] = Time::Stamp;
-    return payload;
-}
-
 // MakeRoundEndPayload builds the round-end message, with each player's position taken from their place in rankedResults.
 // finishTime is -1 for a DNF.
-Json::Value@ MakeRoundEndPayload(array<RoundResult@>@ rankedResults, int roundNum, const string &in mapUid) {
+Json::Value@ MakeRoundEndPayload(array<RoundResult@>@ rankedResults, int roundNum, const string &in mapUid, int64 timestamp) {
     Json::Value@ payload = Json::Object();
     Json::Value@ playersArray = Json::Array();
     for (uint i = 0; i < rankedResults.Length; i++) {
@@ -23,12 +13,8 @@ Json::Value@ MakeRoundEndPayload(array<RoundResult@>@ rankedResults, int roundNu
     payload["players"] = playersArray;
     payload["roundNum"] = roundNum;
     payload["mapId"] = mapUid;
-    payload["timestamp"] = Time::Stamp;
+    payload["timestamp"] = timestamp;
     return payload;
-}
-
-ECMResponse@ AddOnPlayerFinishReq(const string &in apiKey, const string &in matchId, const string &in payload) {
-    return MakeRequestEcircuit(apiKey, Setting_PlayerRoundTimesUrl + matchId, payload);
 }
 
 ECMResponse@ AddOnEndRoundReq(const string &in apiKey, const string &in matchId, const string &in payload) {
