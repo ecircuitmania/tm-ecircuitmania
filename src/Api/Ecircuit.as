@@ -8,25 +8,14 @@ Json::Value@ MakePlayerFinishPayload(const string &in wsid, int finishTime, int 
     return payload;
 }
 
-class PlayerFinishData {
-    string wsid;
-    int finishTime;
-    int position;
-    PlayerFinishData(const string &in wsid, int finishTime, int position) {
-        this.wsid = wsid;
-        this.finishTime = finishTime;
-        this.position = position;
-    }
-}
-
-Json::Value@ MakeRoundEndPayload(array<PlayerFinishData@>@ players, int roundNum, const string &in mapUid) {
+Json::Value@ MakeRoundEndPayload(array<RoundResult@>@ rankedResults, int roundNum, const string &in mapUid) {
     Json::Value@ payload = Json::Object();
     Json::Value@ playersArray = Json::Array();
-    for (uint i = 0; i < players.Length; i++) {
+    for (uint i = 0; i < rankedResults.Length; i++) {
         Json::Value@ player = Json::Object();
-        player["ubisoftUid"] = players[i].wsid;
-        player["finishTime"] = players[i].finishTime;
-        player["position"] = players[i].position;
+        player["ubisoftUid"] = rankedResults[i].webServicesUserId;
+        player["finishTime"] = rankedResults[i].finishTime;
+        player["position"] = int(i + 1);
         playersArray.Add(player);
     }
     payload["players"] = playersArray;
