@@ -38,10 +38,10 @@ jobs:
       
       - name: Create plugin package
         if: steps.check_tag.outputs.exists == 'false'
-        # src/dev/ is dev-only: every call into it is inside #if DEV.
+        # DevTrace.as is dev-only: every call into it is inside #if DEV.
         run: |
           mkdir -p build
-          zip -r build/ecircuitmaniadata.zip src/ vendor/ info.toml -x 'src/dev/*'
+          zip -r build/ecircuitmaniadata.zip src/ vendor/ info.toml -x src/DevTrace.as
           mv build/ecircuitmaniadata.zip build/ecircuitmaniadata.op
       
       - name: Create Release
