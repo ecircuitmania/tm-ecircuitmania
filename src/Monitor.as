@@ -275,6 +275,7 @@ class RaceMonitor {
         UI::AlignTextToFramePadding();
         UI::Text("Running Monitor");
         UI::Separator();
+        feedHealth.DrawBanner();
         DrawCurrentState();
         UI::Separator();
         UI::PushStyleColor(UI::Col::Header, vec4(0.260f, 0.590f, 0.980f, 0.304f) * .5);

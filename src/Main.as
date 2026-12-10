@@ -24,6 +24,7 @@ void UpdateEarlyCoro() {
 }
 
 RaceMonitor@ g_monitor;
+FeedHealthCheck feedHealth;
 bool IsEditor;
 bool IsPgLoaded;
 uint lastMapMwId = 0;
@@ -57,6 +58,9 @@ void UpdateEarly() {
         NewMapThisFrame = false;
         mapUid = "";
     }
+    if (NewMapThisFrame) feedHealth.OnNewMap();
+
+    if (IsPgLoaded && IsInServer()) feedHealth.Update(g_monitor !is null || m_matchId_apiKey.Length > 0);
 
     if (g_monitor !is null) {
         g_monitor.Update();
@@ -138,6 +142,7 @@ string last_matchId_apiKey;
 void DrawNoMonitor() {
     UI::Text("Not currently monitoring.");
     UI::Separator();
+    feedHealth.DrawBanner();
     bool changed;
     m_matchId_apiKey = UI::InputText("Paste API Key", m_matchId_apiKey, changed, UI::InputTextFlags::Password);
     bool useLast = false;
@@ -156,7 +161,9 @@ void DrawNoMonitor() {
         UI::TextWrapped("\\$f80 " + Icons::ExclamationTriangle + "\\$z " + midApiKeyError);
     }
     UI::Separator();
-    UI::BeginDisabled(!validMIdApiKeyInput || !IsInServer());
+    bool feedChecking = validMIdApiKeyInput && !feedHealth.stalled && !feedHealth.ReadyToStart;
+    if (feedChecking) UI::TextDisabled("Checking MLFeed is receiving race data...");
+    UI::BeginDisabled(!validMIdApiKeyInput || !IsInServer() || !feedHealth.ReadyToStart);
     if (UI::Button("Start Monitoring")) {
         TryParseMIdApiKey();
         if (validMIdApiKeyInput) {
