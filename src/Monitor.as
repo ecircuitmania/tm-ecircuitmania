@@ -266,8 +266,6 @@ class RaceMonitor {
             results.InsertLast(RoundResultFromPlayer(player));
             finishedPlayerLoginIds.InsertLast(player.LoginMwId.Value);
         }
-        // finishedPlayers is in detection order, not finish order: this client sees its own finish
-        // before the server relays faster finishes from other players.
         SortRoundResults(results);
         return MakeRoundEndPayload(results, currRound, mapUid);
     }

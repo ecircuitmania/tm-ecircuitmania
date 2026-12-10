@@ -7,7 +7,7 @@ class RoundResult {
     int[] cpTimes;
     int points = 0;
 
-    RoundResult(const string &in webServicesUserId, const string &in name, int finishTime, const int[] &in cpTimes, int points) {
+    RoundResult(const string&in webServicesUserId, const string&in name, int finishTime, const int[]&in cpTimes, int points) {
         this.webServicesUserId = webServicesUserId;
         this.name = name;
         this.finishTime = finishTime;
@@ -30,13 +30,12 @@ RoundResult@ RoundResultFromPlayer(const MLFeed::PlayerCpInfo_V4@ player) {
     return RoundResult(player.WebServicesUserId, player.Name, finishTime, cpTimes, player.Points);
 }
 
-// Nadeo's tiebreak order.
 bool RoundResultLess(const RoundResult@ first, const RoundResult@ second) {
     if (first.Finished != second.Finished) return first.Finished;
 
     if (first.Finished) {
         if (first.finishTime != second.finishTime) return first.finishTime < second.finishTime;
-        // Then earlier checkpoints, latest first, skipping the finish itself.
+        // Nadeo's tiebreak takes earlier checkpoints, latest first, skipping the finish (last cpTimes entry)
         int firstIndex = int(first.cpTimes.Length) - 2;
         int secondIndex = int(second.cpTimes.Length) - 2;
         while (firstIndex >= 0 && secondIndex >= 0) {

@@ -8,8 +8,6 @@ Json::Value@ MakePlayerFinishPayload(const string &in wsid, int finishTime, int 
     return payload;
 }
 
-// MakeRoundEndPayload builds the round-end message, with each player's position taken from their place in rankedResults.
-// finishTime is -1 for a DNF.
 Json::Value@ MakeRoundEndPayload(array<RoundResult@>@ rankedResults, int roundNum, const string &in mapUid) {
     Json::Value@ payload = Json::Object();
     Json::Value@ playersArray = Json::Array();
